@@ -385,7 +385,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSmoothStroke(
         for (i in 1 until points.size) {
             val prev = points[i - 1]
             val curr = points[i]
-            quadraticTo(prev.x, prev.y, (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f)
+            quadraticBezierTo(prev.x, prev.y, (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f)
         }
         lineTo(points.last().x, points.last().y)
     }

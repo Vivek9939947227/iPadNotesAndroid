@@ -84,7 +84,7 @@ object OcrHelper {
             strokeJoin = Paint.Join.ROUND
         }
 
-        strokes.filter { it.tool != ToolType.ERASER && it.points.size >= 2 }.forEach { stroke ->
+        strokes.filter { it.tool != ToolType.ERASER && it.tool != ToolType.LASSO && it.points.size >= 2 }.forEach { stroke ->
             paint.color = Color.BLACK
             paint.strokeWidth = stroke.strokeWidth.coerceIn(4f, 14f)
             val path = Path()

@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ipadnotes.app.data.FolderEntity
 import com.ipadnotes.app.data.NoteEntity
+import com.ipadnotes.app.data.NoteJson
 import com.ipadnotes.app.data.NotesDatabase
+import com.ipadnotes.app.data.SortOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +25,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _selectedTag = MutableStateFlow<String?>(null)
+    val selectedTag: StateFlow<String?> = _selectedTag.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(SortOrder.DATE_EDITED)
+    val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
+
     private val _selectedNoteId = MutableStateFlow<String?>(null)
     val selectedNoteId: StateFlow<String?> = _selectedNoteId.asStateFlow()
 
@@ -32,18 +40,32 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     val allNotes: StateFlow<List<NoteEntity>> = dao.getAllNotes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allTags: StateFlow<List<String>> = allNotes
+        .combine(_selectedFolderId) { notes, _ ->
+            notes.flatMap { NoteJson.extractTags("${it.title} ${it.content}") }.distinct().sorted()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val visibleNotes: StateFlow<List<NoteEntity>> = combine(
         allNotes,
         selectedFolderId,
-        searchQuery
-    ) { notes, folderId, query ->
-        notes.filter { note ->
+        searchQuery,
+        selectedTag,
+        sortOrder
+    ) { notes, folderId, query, tag, sort ->
+        val filtered = notes.filter { note ->
             val matchesFolder = folderId == "all" || note.folderId == folderId
             val q = query.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 note.title.lowercase().contains(q) ||
-                note.content.lowercase().contains(q)
-            matchesFolder && matchesQuery
+                (!note.isLocked && note.content.lowercase().contains(q))
+            val matchesTag = tag == null || NoteJson.extractTags("${note.title} ${note.content}").contains(tag)
+            matchesFolder && matchesQuery && matchesTag
+        }
+        when (sort) {
+            SortOrder.DATE_EDITED -> filtered.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.updatedAt })
+            SortOrder.DATE_CREATED -> filtered.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.createdAt })
+            SortOrder.TITLE -> filtered.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenBy { it.title.lowercase() })
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -61,8 +83,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 dao.upsertNote(
                     NoteEntity(
                         folderId = "quick",
-                        title = "Welcome to Notes",
-                        content = "Tap the Pen icon on top to sketch with Shape Snap & PencilKit brushes, tap Grid for Lines & Grids, tap Scan for offline OCR, or open any PDF for full-screen markup.",
+                        title = "Welcome to iPad Notes",
+                        content = "Try #tags, Math Notes (type 245 * 18 =), PencilKit brushes (Pen, Fountain, Reed, Highlighter, Pencil, Watercolor, Crayon, Lasso, Ruler), Find in Note, Markdown Export, PDF Markup & Offline OCR! #welcome #tips",
                         isPinned = true
                     )
                 )
@@ -72,6 +94,15 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectFolder(folderId: String) {
         _selectedFolderId.value = folderId
+        _selectedTag.value = null
+    }
+
+    fun selectTag(tag: String?) {
+        _selectedTag.value = if (_selectedTag.value == tag) null else tag
+    }
+
+    fun updateSortOrder(order: SortOrder) {
+        _sortOrder.value = order
     }
 
     fun updateSearch(query: String) {
@@ -92,14 +123,18 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateNote(note: NoteEntity) {
-        viewModelScope.launch {
-            dao.upsertNote(note)
-        }
+        viewModelScope.launch { dao.upsertNote(note) }
     }
 
     fun togglePin(note: NoteEntity) {
         viewModelScope.launch {
             dao.upsertNote(note.copy(isPinned = !note.isPinned, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    fun setNoteLock(note: NoteEntity, pin: String) {
+        viewModelScope.launch {
+            dao.upsertNote(note.copy(isLocked = pin.isNotEmpty(), lockPin = pin, updatedAt = System.currentTimeMillis()))
         }
     }
 
@@ -111,16 +146,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun moveNote(noteId: String, targetFolderId: String) {
-        viewModelScope.launch {
-            dao.moveNote(noteId, targetFolderId)
-        }
+        viewModelScope.launch { dao.moveNote(noteId, targetFolderId) }
     }
 
     fun createFolder(name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return
-        viewModelScope.launch {
-            dao.insertFolder(FolderEntity(name = clean))
-        }
+        viewModelScope.launch { dao.insertFolder(FolderEntity(name = clean)) }
     }
 }

@@ -22,12 +22,6 @@ interface NotesDao {
     @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAt DESC")
     fun getAllNotes(): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM notes WHERE folderId = :folderId ORDER BY isPinned DESC, updatedAt DESC")
-    fun getNotesByFolder(folderId: String): Flow<List<NoteEntity>>
-
-    @Query("SELECT * FROM notes WHERE id = :noteId LIMIT 1")
-    suspend fun getNoteById(noteId: String): NoteEntity?
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNote(note: NoteEntity)
 

@@ -41,10 +41,7 @@ import com.ipadnotes.app.ui.components.PencilKitCanvas
 import com.ipadnotes.app.ui.theme.LiquidGlassPill
 
 @Composable
-fun PdfMarkupScreen(
-    pdfUri: Uri,
-    onClose: () -> Unit
-) {
+fun PdfMarkupScreen(pdfUri: Uri, onClose: () -> Unit) {
     val context = LocalContext.current
     var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
@@ -62,24 +59,15 @@ fun PdfMarkupScreen(
                 renderer = pdfRenderer
                 pageCount = pdfRenderer.pageCount
             }
-        } catch (_: Exception) {
-            pageCount = 0
-        }
-        onDispose {
-            renderer?.close()
-            pfd?.close()
-        }
+        } catch (_: Exception) { pageCount = 0 }
+        onDispose { renderer?.close(); pfd?.close() }
     }
 
     LaunchedEffect(renderer, currentPage) {
         val r = renderer ?: return@LaunchedEffect
         if (currentPage in 0 until r.pageCount) {
             val page = r.openPage(currentPage)
-            val bmp = Bitmap.createBitmap(
-                (page.width * 2).coerceAtMost(2048),
-                (page.height * 2).coerceAtMost(2800),
-                Bitmap.Config.ARGB_8888
-            )
+            val bmp = Bitmap.createBitmap((page.width * 2).coerceAtMost(2048), (page.height * 2).coerceAtMost(2800), Bitmap.Config.ARGB_8888)
             bmp.eraseColor(android.graphics.Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             page.close()
@@ -87,56 +75,25 @@ fun PdfMarkupScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF1C1C1E))
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
         renderedBitmap?.let { bmp ->
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = "PDF Page ${currentPage + 1}",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
+            Image(bitmap = bmp.asImageBitmap(), contentDescription = "PDF Page", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
-
         PencilKitCanvas(
             strokes = pageStrokes[currentPage] ?: emptyList(),
             onStrokesChanged = { pageStrokes[currentPage] = it },
             onConvertHandwritingToText = {},
             modifier = Modifier.fillMaxSize()
         )
-
-        LiquidGlassPill(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close PDF")
+        LiquidGlassPill(modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp)) {
+            Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close PDF") }
+                IconButton(onClick = { if (currentPage > 0) currentPage-- }, enabled = currentPage > 0) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous")
                 }
-                IconButton(
-                    onClick = { if (currentPage > 0) currentPage-- },
-                    enabled = currentPage > 0
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous Page")
-                }
-                Text(
-                    text = if (pageCount > 0) "Page ${currentPage + 1} / $pageCount" else "Unable to open PDF",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                IconButton(
-                    onClick = { if (currentPage < pageCount - 1) currentPage++ },
-                    enabled = currentPage < pageCount - 1
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next Page")
+                Text(if (pageCount > 0) "Page ${currentPage + 1} / $pageCount" else "Unable to open PDF", style = MaterialTheme.typography.titleSmall)
+                IconButton(onClick = { if (currentPage < pageCount - 1) currentPage++ }, enabled = currentPage < pageCount - 1) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next")
                 }
             }
         }

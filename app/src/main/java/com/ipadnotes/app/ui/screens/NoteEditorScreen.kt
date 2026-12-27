@@ -145,9 +145,7 @@ fun NoteEditorScreen(
                     if (scanned.isBlank()) {
                         Toast.makeText(context, "No text detected in image", Toast.LENGTH_SHORT).show()
                     } else {
-                        val merged = if (note.content.isBlank()) scanned else "${note.content}
-
-$scanned"
+                        val merged = if (note.content.isBlank()) scanned else "${note.content}\n\n$scanned"
                         onUpdateNote(note.copy(content = merged, updatedAt = System.currentTimeMillis()))
                         Toast.makeText(context, "Scanned text inserted", Toast.LENGTH_SHORT).show()
                     }
@@ -247,9 +245,7 @@ $scanned"
                         IconButton(onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 putExtra(Intent.EXTRA_SUBJECT, note.title)
-                                putExtra(Intent.EXTRA_TEXT, "${note.title}
-
-${note.content}")
+                                putExtra(Intent.EXTRA_TEXT, "${note.title}\n\n${note.content}")
                                 type = "text/plain"
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Share Note"))
@@ -282,8 +278,7 @@ ${note.content}")
                                         if (text.isBlank()) {
                                             Toast.makeText(context, "Could not recognize handwriting", Toast.LENGTH_SHORT).show()
                                         } else {
-                                            val merged = if (note.content.isBlank()) text else "${note.content}
-$text"
+                                            val merged = if (note.content.isBlank()) text else "${note.content}\n$text"
                                             onUpdateNote(note.copy(content = merged, updatedAt = System.currentTimeMillis()))
                                             isDrawingMode = false
                                             Toast.makeText(context, "Handwriting converted to text", Toast.LENGTH_SHORT).show()

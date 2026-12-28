@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,13 +31,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
@@ -44,13 +48,23 @@ import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextFormat
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +97,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ipadnotes.app.data.AttachmentSize
+import com.ipadnotes.app.data.AudioRecordingItem
+import com.ipadnotes.app.data.MathResultsMode
 import com.ipadnotes.app.data.ChecklistItem
 import com.ipadnotes.app.data.NoteEntity
 import com.ipadnotes.app.data.NoteJson
@@ -90,9 +106,13 @@ import com.ipadnotes.app.data.PaperStyle
 import com.ipadnotes.app.data.TableBlock
 import com.ipadnotes.app.data.TextFormatSpan
 import com.ipadnotes.app.data.TextStylePreset
+import com.ipadnotes.app.ui.components.AppleAudioRecorderSheet
+import com.ipadnotes.app.ui.components.AppleSignatureSheet
 import com.ipadnotes.app.ui.components.PaperBackground
+import com.ipadnotes.app.util.AudioRecorderHelper
 import com.ipadnotes.app.ui.components.PencilKitCanvas
 import com.ipadnotes.app.ui.theme.EightColorPalette
+import com.ipadnotes.app.ui.theme.LiquidGlassCircleButton
 import com.ipadnotes.app.ui.theme.LiquidGlassPill
 import com.ipadnotes.app.util.OcrHelper
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +128,11 @@ import kotlin.math.min
 fun NoteEditorScreen(
     note: NoteEntity,
     showBackButton: Boolean,
+    recentNotes: List<NoteEntity> = emptyList(),
+    mathMode: MathResultsMode = MathResultsMode.SUGGEST,
+    onMathModeChange: (MathResultsMode) -> Unit = {},
+    onOpenRecent: (NoteEntity) -> Unit = {},
+    onDeleteCurrent: () -> Unit = {},
     onBack: () -> Unit,
     onUpdateNote: (NoteEntity) -> Unit
 ) {
@@ -117,6 +142,12 @@ fun NoteEditorScreen(
     var isDrawingMode by remember { mutableStateOf(false) }
     var showFormatSheet by remember { mutableStateOf(false) }
     var showPaperSheet by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var showAudioSheet by remember { mutableStateOf(false) }
+    var showSignatureSheet by remember { mutableStateOf(false) }
+    var playingAudioId by remember { mutableStateOf<String?>(null) }
+    val audioPlayer = remember { AudioRecorderHelper(context) }
     var showFindBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var activePdfUri by remember { mutableStateOf<Uri?>(null) }
@@ -129,6 +160,7 @@ fun NoteEditorScreen(
     val checklist = remember(note.checklistJson) { NoteJson.decodeChecklist(note.checklistJson) }
     val attachments = remember(note.attachmentsJson) { NoteJson.decodeStrings(note.attachmentsJson) }
     val tables = remember(note.tablesJson) { NoteJson.decodeTables(note.tablesJson) }
+    val recordings = remember(note.audioJson) { NoteJson.decodeAudio(note.audioJson) }
 
     var contentField by remember(note.id) {
         mutableStateOf(TextFieldValue(buildStyledText(note.content, spans, findQuery)))
@@ -140,7 +172,7 @@ fun NoteEditorScreen(
         }
     }
 
-    val mathHint = remember(note.content) { detectTrailingMathExpression(note.content) }
+    val mathHint = remember(note.content, mathMode) { if (mathMode == MathResultsMode.OFF) null else detectTrailingMathExpression(note.content) }
 
     fun applySpanToSelection(transform: (TextFormatSpan) -> TextFormatSpan) {
         val sel = contentField.selection
@@ -194,75 +226,127 @@ fun NoteEditorScreen(
         PaperBackground(style = paperStyle)
 
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            // Top Floating Liquid Glass Toolbar (Horizontally Scrollable like iPadOS 26)
+            // Exact Apple Notes Top Bar: Circular '<' on Left | Clean Share + '•••' (+ yellow Done ✓) on Right
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showBackButton) {
-                    LiquidGlassPill(cornerRadius = 22.dp) {
-                        Row(
-                            modifier = Modifier.clickable(onClick = onBack).padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Notes", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        }
+                    LiquidGlassCircleButton(onClick = onBack, size = 40.dp) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 } else Spacer(Modifier.width(4.dp))
 
-                LiquidGlassPill(cornerRadius = 22.dp) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { showFormatSheet = true }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.TextFormat, contentDescription = "Aa Formatting", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = { showPaperSheet = true }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.GridOn, contentDescription = "Lines & Grids", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = { showFindBar = !showFindBar }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.FindInPage, contentDescription = "Find in Note", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = { ocrImagePicker.launch(arrayOf("image/*")) }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.DocumentScanner, contentDescription = "Scan OCR", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "PDF Markup", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = { isDrawingMode = !isDrawingMode }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.Draw, contentDescription = "PencilKit", tint = if (isDrawingMode) Color(0xFFFF3B30) else MaterialTheme.colorScheme.primary)
-                        }
-                        // iPadOS 26 Markdown Export
-                        IconButton(
-                            onClick = {
-                                val md = buildMarkdownExport(note, checklist)
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    putExtra(Intent.EXTRA_SUBJECT, "${note.title.ifBlank { "Note" }}.md")
-                                    putExtra(Intent.EXTRA_TEXT, md)
-                                    type = "text/markdown"
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "Export Markdown"))
-                            },
-                            modifier = Modifier.size(36.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LiquidGlassPill(cornerRadius = 22.dp) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Code, contentDescription = "Export Markdown", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(
-                            onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    putExtra(Intent.EXTRA_SUBJECT, note.title)
-                                    putExtra(Intent.EXTRA_TEXT, "${note.title}\n\n${note.content}")
-                                    type = "text/plain"
+                            IconButton(
+                                onClick = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        putExtra(Intent.EXTRA_SUBJECT, note.title)
+                                        putExtra(Intent.EXTRA_TEXT, "${note.title}\n\n${note.content}")
+                                        type = "text/plain"
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share Note"))
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Filled.IosShare, contentDescription = "Share", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(19.dp))
+                            }
+
+                            Box {
+                                IconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Filled.MoreHoriz, contentDescription = "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share Note"))
-                            },
-                            modifier = Modifier.size(36.dp)
+                                // Exact Apple Notes '•••' Overflow Menu
+                                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (note.isPinned) "Unpin Note" else "Pin Note") },
+                                        leadingIcon = { Icon(Icons.Filled.PushPin, null) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onUpdateNote(note.copy(isPinned = !note.isPinned, updatedAt = System.currentTimeMillis()))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Scan Text (OCR)") },
+                                        leadingIcon = { Icon(Icons.Filled.DocumentScanner, null) },
+                                        onClick = { showMoreMenu = false; ocrImagePicker.launch(arrayOf("image/*")) }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Find in Note") },
+                                        leadingIcon = { Icon(Icons.Filled.FindInPage, null) },
+                                        onClick = { showMoreMenu = false; showFindBar = !showFindBar }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Lines & Grids") },
+                                        leadingIcon = { Icon(Icons.Filled.GridOn, null) },
+                                        onClick = { showMoreMenu = false; showPaperSheet = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Maths: ${mathMode.label}") },
+                                        leadingIcon = { Icon(Icons.Filled.Calculate, null) },
+                                        onClick = {
+                                            val next = MathResultsMode.entries[(mathMode.ordinal + 1) % MathResultsMode.entries.size]
+                                            onMathModeChange(next)
+                                            Toast.makeText(context, "Maths Results: ${next.label}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    if (recentNotes.size > 1) {
+                                        val prev = recentNotes.firstOrNull { it.id != note.id }
+                                        if (prev != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Recent: ${prev.title.ifBlank { "Untitled" }}") },
+                                                leadingIcon = { Icon(Icons.Filled.History, null) },
+                                                onClick = { showMoreMenu = false; onOpenRecent(prev) }
+                                            )
+                                        }
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Note", color = Color(0xFFFF3B30)) },
+                                        leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF3B30)) },
+                                        onClick = { showMoreMenu = false; onDeleteCurrent() }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Export Markdown (.md)") },
+                                        leadingIcon = { Icon(Icons.Filled.Code, null) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            val md = buildMarkdownExport(note, checklist)
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                putExtra(Intent.EXTRA_SUBJECT, "${note.title.ifBlank { "Note" }}.md")
+                                                putExtra(Intent.EXTRA_TEXT, md)
+                                                type = "text/markdown"
+                                            }
+                                            context.startActivity(Intent.createChooser(sendIntent, "Export Markdown"))
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isDrawingMode) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable { isDrawingMode = false },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Filled.Check, contentDescription = "Done Drawing", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -307,12 +391,12 @@ fun NoteEditorScreen(
                                 scope.launch {
                                     val bmp = withContext(Dispatchers.Default) { OcrHelper.strokesToBitmap(strokes) }
                                     OcrHelper.recognizeFromBitmap(bmp).onSuccess { text ->
-                                        if (text.isBlank()) Toast.makeText(context, "Could not recognize handwriting", Toast.LENGTH_SHORT).show()
+                                        if (text.isBlank()) Toast.makeText(context, "Could not recognize handwriting — write clearly & larger", Toast.LENGTH_SHORT).show()
                                         else {
                                             val merged = if (note.content.isBlank()) text else "${note.content}\n$text"
                                             onUpdateNote(note.copy(content = merged, updatedAt = System.currentTimeMillis()))
                                             isDrawingMode = false
-                                            Toast.makeText(context, "Handwriting converted to text", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Inserted: $text", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }
@@ -322,13 +406,13 @@ fun NoteEditorScreen(
                 }
             } else {
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp)
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp)
                 ) {
                     val formattedDate = remember(note.updatedAt) {
                         SimpleDateFormat("d MMMM yyyy 'at' h:mm a", Locale.getDefault()).format(Date(note.updatedAt))
                     }
                     Text(formattedDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     BasicTextField(
                         value = note.title,
@@ -341,7 +425,7 @@ fun NoteEditorScreen(
                             inner()
                         }
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     val bodyColor = if (note.textColorArgb == 0xFF1C1C1EL) MaterialTheme.colorScheme.onSurface else Color(note.textColorArgb)
                     BasicTextField(
@@ -364,7 +448,7 @@ fun NoteEditorScreen(
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier.fillMaxWidth().height(200.dp),
                         decorationBox = { inner ->
-                            if (note.content.isEmpty()) Text("Type, add #tags, try '245 * 18 =' for Math Notes, or tap Pen to sketch...", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                            if (note.content.isEmpty()) Text("Type, add #tags, try '245 * 18 =' for Math Notes, or tap Markup below...", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                             inner()
                         }
                     )
@@ -460,6 +544,44 @@ fun NoteEditorScreen(
                         }
                     }
 
+                    if (recordings.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        recordings.forEach { rec ->
+                            val isPlaying = playingAudioId == rec.id
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (isPlaying) {
+                                            audioPlayer.stopPlayback(); playingAudioId = null
+                                        } else {
+                                            playingAudioId = rec.id
+                                            audioPlayer.playFile(rec.filePath) { playingAudioId = null }
+                                        }
+                                    },
+                                    modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
+                                ) {
+                                    Icon(if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rec.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text("Audio • ${rec.durationSec}s", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = {
+                                    if (isPlaying) { audioPlayer.stopPlayback(); playingAudioId = null }
+                                    val next = recordings.filterNot { it.id == rec.id }
+                                    onUpdateNote(note.copy(audioJson = NoteJson.encodeAudio(next), updatedAt = System.currentTimeMillis()))
+                                }) { Icon(Icons.Filled.Delete, "Delete Audio", tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp)) }
+                            }
+                        }
+                    }
+
                     if (attachments.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -497,26 +619,75 @@ fun NoteEditorScreen(
                     Spacer(Modifier.height(80.dp))
                 }
 
-                // Bottom Liquid Glass Quick Action Bar
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
+                // Exact Apple Notes Bottom Bar with proper navigationBarsPadding()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     LiquidGlassPill(cornerRadius = 24.dp) {
-                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onUpdateNote(note.copy(checklistJson = NoteJson.encodeChecklist(checklist + ChecklistItem(text = "")), updatedAt = System.currentTimeMillis())) }) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = "Checklist", tint = MaterialTheme.colorScheme.primary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { onUpdateNote(note.copy(checklistJson = NoteJson.encodeChecklist(checklist + ChecklistItem(text = "")), updatedAt = System.currentTimeMillis())) }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "Checklist", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                             }
-                            IconButton(onClick = { onUpdateNote(note.copy(tablesJson = NoteJson.encodeTables(tables + TableBlock()), updatedAt = System.currentTimeMillis())) }) {
-                                Icon(Icons.Filled.TableChart, contentDescription = "Table", tint = MaterialTheme.colorScheme.primary)
+                            Box {
+                                IconButton(onClick = { showAttachMenu = true }, modifier = Modifier.size(38.dp)) {
+                                    Icon(Icons.Filled.AttachFile, contentDescription = "Attach", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
+                                }
+                                DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Scan Text (OCR)") },
+                                        leadingIcon = { Icon(Icons.Filled.DocumentScanner, null) },
+                                        onClick = { showAttachMenu = false; ocrImagePicker.launch(arrayOf("image/*")) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Choose Photo") },
+                                        leadingIcon = { Icon(Icons.Filled.Image, null) },
+                                        onClick = { showAttachMenu = false; imagePicker.launch(arrayOf("image/*")) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Open PDF Markup") },
+                                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
+                                        onClick = { showAttachMenu = false; pdfPicker.launch(arrayOf("application/pdf")) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Record Audio") },
+                                        leadingIcon = { Icon(Icons.Filled.Mic, null) },
+                                        onClick = { showAttachMenu = false; showAudioSheet = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add Signature") },
+                                        leadingIcon = { Icon(Icons.Filled.Draw, null) },
+                                        onClick = { showAttachMenu = false; showSignatureSheet = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Insert Table") },
+                                        leadingIcon = { Icon(Icons.Filled.TableChart, null) },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            onUpdateNote(note.copy(tablesJson = NoteJson.encodeTables(tables + TableBlock()), updatedAt = System.currentTimeMillis()))
+                                        }
+                                    )
+                                }
                             }
-                            IconButton(onClick = { imagePicker.launch(arrayOf("image/*")) }) {
-                                Icon(Icons.Filled.Image, contentDescription = "Photo", tint = MaterialTheme.colorScheme.primary)
+                            IconButton(onClick = { isDrawingMode = true }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.Draw, contentDescription = "Markup", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                             }
-                            IconButton(onClick = { isDrawingMode = true }) {
-                                Icon(Icons.Filled.Draw, contentDescription = "PencilKit", tint = MaterialTheme.colorScheme.primary)
-                            }
-                            IconButton(onClick = { showFormatSheet = true }) {
-                                Icon(Icons.Filled.TextFormat, contentDescription = "Aa Style", tint = MaterialTheme.colorScheme.primary)
+                            IconButton(onClick = { showFormatSheet = true }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.TextFormat, contentDescription = "Aa Format", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                             }
                         }
+                    }
+
+                    LiquidGlassCircleButton(onClick = { isDrawingMode = true }, size = 44.dp) {
+                        Icon(Icons.Filled.EditNote, contentDescription = "Sketch", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                     }
                 }
             }
@@ -561,6 +732,26 @@ fun NoteEditorScreen(
                 Spacer(Modifier.height(28.dp))
             }
         }
+    }
+
+    if (showAudioSheet) {
+        AppleAudioRecorderSheet(
+            onDismiss = { showAudioSheet = false },
+            onSaveRecording = { rec ->
+                onUpdateNote(note.copy(audioJson = NoteJson.encodeAudio(recordings + rec), updatedAt = System.currentTimeMillis()))
+            }
+        )
+    }
+
+    if (showSignatureSheet) {
+        AppleSignatureSheet(
+            onDismiss = { showSignatureSheet = false },
+            onSaveSignature = { sigStrokes ->
+                onUpdateNote(note.copy(strokesJson = NoteJson.encodeStrokes(strokes + sigStrokes), updatedAt = System.currentTimeMillis()))
+                isDrawingMode = true
+                Toast.makeText(context, "Signature added to canvas", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     if (showPaperSheet) {

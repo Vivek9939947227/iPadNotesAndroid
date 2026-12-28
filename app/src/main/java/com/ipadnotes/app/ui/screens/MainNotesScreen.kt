@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +32,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.EditNote
@@ -44,10 +49,14 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -80,6 +89,9 @@ import androidx.compose.ui.unit.sp
 import com.ipadnotes.app.data.FolderEntity
 import com.ipadnotes.app.data.NoteEntity
 import com.ipadnotes.app.data.SortOrder
+import com.ipadnotes.app.ui.components.AppleSmartFolderSheet
+import com.ipadnotes.app.ui.components.AppleWelcomeScreen
+import com.ipadnotes.app.ui.components.AttachmentsBrowserScreen
 import com.ipadnotes.app.ui.theme.LiquidGlassCircleButton
 import com.ipadnotes.app.ui.theme.LiquidGlassPill
 import com.ipadnotes.app.viewmodel.NotesViewModel
@@ -88,64 +100,130 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class PhonePane { FOLDERS, NOTES_LIST }
+private enum class PhonePane { FOLDERS, NOTES_LIST, ATTACHMENTS }
 
 @Composable
 fun MainNotesScreen(viewModel: NotesViewModel) {
     val context = LocalContext.current
+    val showWelcome by viewModel.showWelcome.collectAsState()
+    if (showWelcome) {
+        AppleWelcomeScreen(onContinue = viewModel::dismissWelcome)
+        return
+    }
+
     val folders by viewModel.folders.collectAsState()
-    val allNotes by viewModel.allNotes.collectAsState()
+    val activeNotes by viewModel.activeNotes.collectAsState()
+    val deletedNotes by viewModel.deletedNotes.collectAsState()
     val notes by viewModel.visibleNotes.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
     val selectedFolderId by viewModel.selectedFolderId.collectAsState()
     val selectedTag by viewModel.selectedTag.collectAsState()
     val sortOrder by viewModel.sortOrder.collectAsState()
+    val sortNewestFirst by viewModel.sortNewestFirst.collectAsState()
+    val groupByDate by viewModel.groupByDate.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val activeNote by viewModel.activeNote.collectAsState()
+    val recentNoteIds by viewModel.recentNoteIds.collectAsState()
+    val mathMode by viewModel.mathMode.collectAsState()
 
     val isTabletLayout = LocalConfiguration.current.screenWidthDp >= 700
     var phonePane by remember { mutableStateOf(PhonePane.NOTES_LIST) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var showSmartFolderSheet by remember { mutableStateOf(false) }
     var movingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var lockingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var unlockingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var isGridView by remember { mutableStateOf(false) }
+    var isSelectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val folderCounts = remember(allNotes, folders) {
-        folders.associate { f -> f.id to if (f.id == "all") allNotes.size else allNotes.count { it.folderId == f.id } }
+    val folderCounts = remember(activeNotes, folders) {
+        folders.associate { f ->
+            f.id to when {
+                f.id == "all" -> activeNotes.size
+                f.isSmartFolder -> activeNotes.count { viewModel.matchesSmartFolder(it, f) }
+                else -> activeNotes.count { it.folderId == f.id }
+            }
+        }
+    }
+
+    val recentNotes = remember(activeNotes, recentNoteIds) {
+        recentNoteIds.mapNotNull { id -> activeNotes.firstOrNull { it.id == id } }
     }
 
     fun requestOpenNote(note: NoteEntity) {
+        if (isSelectMode) {
+            selectedIds = if (note.id in selectedIds) selectedIds - note.id else selectedIds + note.id
+            return
+        }
         if (note.isLocked && note.lockPin.isNotEmpty()) unlockingNote = note
         else viewModel.openNote(note.id)
+    }
+
+    val currentFolderTitle = when {
+        selectedFolderId == "deleted" -> "Recently Deleted"
+        selectedTag != null -> selectedTag!!
+        else -> folders.firstOrNull { it.id == selectedFolderId }?.name ?: "All Notes"
+    }
+
+    if (phonePane == PhonePane.ATTACHMENTS && !isTabletLayout) {
+        AttachmentsBrowserScreen(
+            notes = activeNotes,
+            onBack = { phonePane = PhonePane.NOTES_LIST },
+            onOpenNote = { n -> phonePane = PhonePane.NOTES_LIST; requestOpenNote(n) }
+        )
+        return
     }
 
     if (isTabletLayout) {
         Row(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             AppleFolderSidebar(
-                folders = folders, folderCounts = folderCounts, allTags = allTags,
+                folders = folders, folderCounts = folderCounts, deletedCount = deletedNotes.size, allTags = allTags,
                 selectedFolderId = selectedFolderId, selectedTag = selectedTag,
-                onSelectFolder = { viewModel.selectFolder(it) },
+                onSelectFolder = { viewModel.selectFolder(it); isSelectMode = false; selectedIds = emptySet() },
                 onSelectTag = { viewModel.selectTag(it) },
                 onCreateFolderClick = { showNewFolderDialog = true },
+                onCreateSmartFolderClick = { showSmartFolderSheet = true },
                 modifier = Modifier.width(240.dp).fillMaxHeight()
             )
             Box(Modifier.width(0.5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)))
             AppleNotesListPane(
-                folderTitle = selectedTag ?: (folders.firstOrNull { it.id == selectedFolderId }?.name ?: "All Notes"),
+                folderTitle = currentFolderTitle, isDeletedFolder = selectedFolderId == "deleted",
                 notes = notes, selectedNoteId = activeNote?.id, searchQuery = searchQuery,
-                sortOrder = sortOrder, isGridView = isGridView, showBackToFolders = false,
-                onBackToFolders = {}, onToggleGrid = { isGridView = !isGridView },
-                onSortChange = viewModel::updateSortOrder, onSearchChange = viewModel::updateSearch,
+                sortOrder = sortOrder, sortNewestFirst = sortNewestFirst, groupByDate = groupByDate,
+                isGridView = isGridView, isSelectMode = isSelectMode, selectedIds = selectedIds,
+                showBackToFolders = false, onBackToFolders = {},
+                onToggleGrid = { isGridView = !isGridView },
+                onToggleSelectMode = { isSelectMode = !isSelectMode; selectedIds = emptySet() },
+                onToggleGroupByDate = { viewModel.setGroupByDate(!groupByDate) },
+                onSortChange = viewModel::updateSortOrder,
+                onSortDirectionChange = viewModel::setSortNewestFirst,
+                onViewAttachments = { phonePane = PhonePane.ATTACHMENTS },
+                onSearchChange = viewModel::updateSearch,
                 onOpenNote = ::requestOpenNote, onCreateNote = viewModel::createNewNote,
                 onPinNote = viewModel::togglePin, onLockNote = { lockingNote = it },
-                onDeleteNote = viewModel::deleteNote, onMoveNoteRequest = { movingNote = it },
+                onRestoreNote = viewModel::restoreNote,
+                onDeleteNote = viewModel::softDeleteNote,
+                onMoveNoteRequest = { movingNote = it },
+                onBatchDelete = {
+                    val targets = notes.filter { it.id in selectedIds }
+                    viewModel.batchDeleteNotes(targets)
+                    isSelectMode = false; selectedIds = emptySet()
+                },
+                onEmptyDeleted = viewModel::emptyRecentlyDeleted,
+                onRestoreAllDeleted = viewModel::restoreAllDeleted,
                 modifier = Modifier.width(320.dp).fillMaxHeight()
             )
             Box(Modifier.width(0.5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)))
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 if (activeNote != null) {
-                    NoteEditorScreen(note = activeNote!!, showBackButton = false, onBack = {}, onUpdateNote = viewModel::updateNote)
+                    NoteEditorScreen(
+                        note = activeNote!!, showBackButton = false, recentNotes = recentNotes,
+                        mathMode = mathMode, onMathModeChange = viewModel::setMathMode,
+                        onOpenRecent = { viewModel.openNote(it.id) },
+                        onDeleteCurrent = { viewModel.softDeleteNote(activeNote!!) },
+                        onBack = {}, onUpdateNote = viewModel::updateNote
+                    )
                 } else {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
                         Text("No Note Selected", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -156,27 +234,47 @@ fun MainNotesScreen(viewModel: NotesViewModel) {
     } else {
         when {
             activeNote != null -> NoteEditorScreen(
-                note = activeNote!!, showBackButton = true,
+                note = activeNote!!, showBackButton = true, recentNotes = recentNotes,
+                mathMode = mathMode, onMathModeChange = viewModel::setMathMode,
+                onOpenRecent = { viewModel.openNote(it.id) },
+                onDeleteCurrent = { viewModel.softDeleteNote(activeNote!!); phonePane = PhonePane.NOTES_LIST },
                 onBack = { viewModel.openNote(null); phonePane = PhonePane.NOTES_LIST },
                 onUpdateNote = viewModel::updateNote
             )
             phonePane == PhonePane.FOLDERS -> AppleFolderSidebar(
-                folders = folders, folderCounts = folderCounts, allTags = allTags,
+                folders = folders, folderCounts = folderCounts, deletedCount = deletedNotes.size, allTags = allTags,
                 selectedFolderId = selectedFolderId, selectedTag = selectedTag,
                 onSelectFolder = { viewModel.selectFolder(it); phonePane = PhonePane.NOTES_LIST },
                 onSelectTag = { viewModel.selectTag(it); phonePane = PhonePane.NOTES_LIST },
                 onCreateFolderClick = { showNewFolderDialog = true },
+                onCreateSmartFolderClick = { showSmartFolderSheet = true },
                 modifier = Modifier.fillMaxSize()
             )
             else -> AppleNotesListPane(
-                folderTitle = selectedTag ?: (folders.firstOrNull { it.id == selectedFolderId }?.name ?: "All Notes"),
+                folderTitle = currentFolderTitle, isDeletedFolder = selectedFolderId == "deleted",
                 notes = notes, selectedNoteId = null, searchQuery = searchQuery,
-                sortOrder = sortOrder, isGridView = isGridView, showBackToFolders = true,
-                onBackToFolders = { phonePane = PhonePane.FOLDERS }, onToggleGrid = { isGridView = !isGridView },
-                onSortChange = viewModel::updateSortOrder, onSearchChange = viewModel::updateSearch,
+                sortOrder = sortOrder, sortNewestFirst = sortNewestFirst, groupByDate = groupByDate,
+                isGridView = isGridView, isSelectMode = isSelectMode, selectedIds = selectedIds,
+                showBackToFolders = true, onBackToFolders = { phonePane = PhonePane.FOLDERS },
+                onToggleGrid = { isGridView = !isGridView },
+                onToggleSelectMode = { isSelectMode = !isSelectMode; selectedIds = emptySet() },
+                onToggleGroupByDate = { viewModel.setGroupByDate(!groupByDate) },
+                onSortChange = viewModel::updateSortOrder,
+                onSortDirectionChange = viewModel::setSortNewestFirst,
+                onViewAttachments = { phonePane = PhonePane.ATTACHMENTS },
+                onSearchChange = viewModel::updateSearch,
                 onOpenNote = ::requestOpenNote, onCreateNote = viewModel::createNewNote,
                 onPinNote = viewModel::togglePin, onLockNote = { lockingNote = it },
-                onDeleteNote = viewModel::deleteNote, onMoveNoteRequest = { movingNote = it },
+                onRestoreNote = viewModel::restoreNote,
+                onDeleteNote = viewModel::softDeleteNote,
+                onMoveNoteRequest = { movingNote = it },
+                onBatchDelete = {
+                    val targets = notes.filter { it.id in selectedIds }
+                    viewModel.batchDeleteNotes(targets)
+                    isSelectMode = false; selectedIds = emptySet()
+                },
+                onEmptyDeleted = viewModel::emptyRecentlyDeleted,
+                onRestoreAllDeleted = viewModel::restoreAllDeleted,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -187,9 +285,31 @@ fun MainNotesScreen(viewModel: NotesViewModel) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
             title = { Text("New Folder", fontWeight = FontWeight.Bold) },
-            text = { OutlinedTextField(value = folderName, onValueChange = { folderName = it }, placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(12.dp)) },
+            text = {
+                Column {
+                    OutlinedTextField(value = folderName, onValueChange = { folderName = it }, placeholder = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                            showNewFolderDialog = false; showSmartFolderSheet = true
+                        }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Make Into Smart Folder", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = { viewModel.createFolder(folderName); showNewFolderDialog = false }) { Text("Save", fontWeight = FontWeight.SemiBold) } },
             dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showSmartFolderSheet) {
+        AppleSmartFolderSheet(
+            onDismiss = { showSmartFolderSheet = false },
+            onCreate = { n, t, p, l, c, a -> viewModel.createSmartFolder(n, t, p, l, c, a) }
         )
     }
 
@@ -199,13 +319,13 @@ fun MainNotesScreen(viewModel: NotesViewModel) {
             title = { Text("Move Note", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                    val targets = folders.filter { it.id != "all" }
+                    val targets = folders.filter { it.id != "all" && !it.isSmartFolder }
                     targets.forEachIndexed { index, folder ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { viewModel.moveNote(noteToMove.id, folder.id); movingNote = null }.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(folderIconFor(folder.iconName), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Icon(folderIconFor(folder.iconName), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(folder.name, style = MaterialTheme.typography.bodyLarge)
                         }
@@ -242,7 +362,7 @@ fun MainNotesScreen(viewModel: NotesViewModel) {
         var pinTry by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { unlockingNote = null },
-            title = { Text("Locked Note", fontWeight = FontWeight.Bold) },
+            title = { Text("This note is locked", fontWeight = FontWeight.Bold) },
             text = { OutlinedTextField(value = pinTry, onValueChange = { pinTry = it.take(6) }, placeholder = { Text("Enter PIN to view") }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
@@ -259,22 +379,30 @@ fun MainNotesScreen(viewModel: NotesViewModel) {
 private fun AppleFolderSidebar(
     folders: List<FolderEntity>,
     folderCounts: Map<String, Int>,
+    deletedCount: Int,
     allTags: List<String>,
     selectedFolderId: String,
     selectedTag: String?,
     onSelectFolder: (String) -> Unit,
     onSelectTag: (String) -> Unit,
     onCreateFolderClick: () -> Unit,
+    onCreateSmartFolderClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Folders", style = MaterialTheme.typography.displaySmall)
-            LiquidGlassCircleButton(onClick = onCreateFolderClick, size = 38.dp) {
-                Icon(Icons.Filled.CreateNewFolder, contentDescription = "New Folder", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidGlassCircleButton(onClick = onCreateSmartFolderClick, size = 38.dp) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = "Smart Folder", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+                }
+                LiquidGlassCircleButton(onClick = onCreateFolderClick, size = 38.dp) {
+                    Icon(Icons.Filled.CreateNewFolder, contentDescription = "New Folder", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
             }
         }
         Text("On My Device", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             folders.forEachIndexed { index, folder ->
                 val selected = folder.id == selectedFolderId && selectedTag == null
@@ -283,14 +411,29 @@ private fun AppleFolderSidebar(
                         .clickable { onSelectFolder(folder.id) }.padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(folderIconFor(folder.iconName), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                    Icon(if (folder.isSmartFolder) Icons.Filled.Settings else folderIconFor(folder.iconName), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(folder.name, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text("${folderCounts[folder.id] ?: 0}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
                 }
-                if (index < folders.lastIndex) HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            }
+
+            // Recently Deleted Row (Exact Apple Notes)
+            val deletedSelected = selectedFolderId == "deleted"
+            Row(
+                modifier = Modifier.fillMaxWidth().background(if (deletedSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable { onSelectFolder("deleted") }.padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Recently Deleted", style = MaterialTheme.typography.bodyLarge, fontWeight = if (deletedSelected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                Text("$deletedCount", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
             }
         }
 
@@ -317,61 +460,122 @@ private fun AppleFolderSidebar(
 @Composable
 private fun AppleNotesListPane(
     folderTitle: String,
+    isDeletedFolder: Boolean,
     notes: List<NoteEntity>,
     selectedNoteId: String?,
     searchQuery: String,
     sortOrder: SortOrder,
+    sortNewestFirst: Boolean,
+    groupByDate: Boolean,
     isGridView: Boolean,
+    isSelectMode: Boolean,
+    selectedIds: Set<String>,
     showBackToFolders: Boolean,
     onBackToFolders: () -> Unit,
     onToggleGrid: () -> Unit,
+    onToggleSelectMode: () -> Unit,
+    onToggleGroupByDate: () -> Unit,
     onSortChange: (SortOrder) -> Unit,
+    onSortDirectionChange: (Boolean) -> Unit,
+    onViewAttachments: () -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenNote: (NoteEntity) -> Unit,
     onCreateNote: () -> Unit,
     onPinNote: (NoteEntity) -> Unit,
     onLockNote: (NoteEntity) -> Unit,
+    onRestoreNote: (NoteEntity) -> Unit,
     onDeleteNote: (NoteEntity) -> Unit,
     onMoveNoteRequest: (NoteEntity) -> Unit,
+    onBatchDelete: () -> Unit,
+    onEmptyDeleted: () -> Unit,
+    onRestoreAllDeleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     val pinnedNotes = remember(notes) { notes.filter { it.isPinned } }
     val unpinnedNotes = remember(notes) { notes.filterNot { it.isPinned } }
-    val groupedUnpinned = remember(unpinnedNotes) { groupNotesByDate(unpinnedNotes) }
+    val groupedUnpinned = remember(unpinnedNotes, groupByDate) {
+        if (groupByDate) groupNotesByDate(unpinnedNotes) else listOf("All" to unpinnedNotes)
+    }
 
     Box(modifier = modifier.background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (showBackToFolders) {
-                    Row(modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onBackToFolders).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Folders", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(2.dp))
-                        Text("Folders", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                    LiquidGlassCircleButton(onClick = onBackToFolders, size = 38.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Folders", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(19.dp))
                     }
                 } else Spacer(Modifier.width(4.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isSelectMode) {
+                    LiquidGlassCircleButton(onClick = onToggleSelectMode, size = 38.dp) {
+                        Icon(Icons.Filled.Check, contentDescription = "Done Selecting", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    }
+                } else {
                     Box {
-                        LiquidGlassCircleButton(onClick = { sortMenuExpanded = true }, size = 36.dp) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort Notes", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        LiquidGlassCircleButton(onClick = { moreMenuExpanded = true }, size = 38.dp) {
+                            Icon(Icons.Filled.MoreHoriz, contentDescription = "Options", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                         }
-                        DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
+                        // Exact Apple Notes List '•••' Menu from PDF
+                        DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (isGridView) "View as List" else "View as Gallery") },
+                                leadingIcon = { Icon(if (isGridView) Icons.Filled.ViewList else Icons.Filled.GridView, null) },
+                                onClick = { moreMenuExpanded = false; onToggleGrid() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Select Notes") },
+                                leadingIcon = { Icon(Icons.Filled.CheckCircle, null) },
+                                onClick = { moreMenuExpanded = false; onToggleSelectMode() }
+                            )
+                            HorizontalDivider()
                             SortOrder.entries.forEach { order ->
                                 DropdownMenuItem(
-                                    text = { Text(order.label, fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal) },
-                                    onClick = { sortMenuExpanded = false; onSortChange(order) }
+                                    text = { Text("Sort: ${order.label}${if (order == sortOrder) " ✓" else ""}") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) },
+                                    onClick = { moreMenuExpanded = false; onSortChange(order) }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(if (sortNewestFirst) "Order: Newest First ✓" else "Order: Oldest First ✓") },
+                                onClick = { moreMenuExpanded = false; onSortDirectionChange(!sortNewestFirst) }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Group By Date (${if (groupByDate) "On" else "Off"})") },
+                                leadingIcon = { Icon(Icons.Filled.DateRange, null) },
+                                onClick = { moreMenuExpanded = false; onToggleGroupByDate() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("View Attachments") },
+                                leadingIcon = { Icon(Icons.Filled.AttachFile, null) },
+                                onClick = { moreMenuExpanded = false; onViewAttachments() }
+                            )
                         }
-                    }
-                    LiquidGlassCircleButton(onClick = onToggleGrid, size = 36.dp) {
-                        Icon(if (isGridView) Icons.Filled.ViewList else Icons.Filled.GridView, contentDescription = "Toggle View", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
-            Text(folderTitle, style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(bottom = 12.dp))
+            Text(
+                text = if (isSelectMode && selectedIds.isNotEmpty()) "${selectedIds.size} Selected" else folderTitle,
+                style = MaterialTheme.typography.displaySmall,
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+            Text(
+                text = if (notes.size == 1) "1 Note" else "${notes.size} Notes",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+
+            if (isDeletedFolder) {
+                Text(
+                    "Notes are available here for 30 days. After that time, notes will be permanently deleted.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
 
             if (isGridView) {
                 LazyVerticalGrid(
@@ -381,57 +585,73 @@ private fun AppleNotesListPane(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(notes, key = { it.id }) { note ->
-                        AppleGalleryCard(note, { onOpenNote(note) }, { onPinNote(note) }, { onLockNote(note) }, { onMoveNoteRequest(note) }, { onDeleteNote(note) })
+                        AppleGalleryCard(note, isDeletedFolder, { onOpenNote(note) }, { onPinNote(note) }, { onLockNote(note) }, { onRestoreNote(note) }, { onMoveNoteRequest(note) }, { onDeleteNote(note) })
                     }
                 }
             } else {
                 LazyColumn(contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    if (pinnedNotes.isNotEmpty()) {
+                    if (pinnedNotes.isNotEmpty() && !isDeletedFolder) {
                         item(key = "section_pinned") {
-                            AppleGroupedNoteSection("Pinned", pinnedNotes, selectedNoteId, onOpenNote, onPinNote, onLockNote, onMoveNoteRequest, onDeleteNote)
+                            AppleGroupedNoteSection("Pinned", pinnedNotes, selectedNoteId, isDeletedFolder, isSelectMode, selectedIds, onOpenNote, onPinNote, onLockNote, onRestoreNote, onMoveNoteRequest, onDeleteNote)
                         }
                     }
-                    groupedUnpinned.forEach { (sectionLabel, sectionNotes) ->
+                    groupedUnpinned.filter { it.second.isNotEmpty() }.forEach { (sectionLabel, sectionNotes) ->
                         item(key = "section_$sectionLabel") {
-                            AppleGroupedNoteSection(sectionLabel, sectionNotes, selectedNoteId, onOpenNote, onPinNote, onLockNote, onMoveNoteRequest, onDeleteNote)
+                            AppleGroupedNoteSection(if (groupByDate) sectionLabel else "", sectionNotes, selectedNoteId, isDeletedFolder, isSelectMode, selectedIds, onOpenNote, onPinNote, onLockNote, onRestoreNote, onMoveNoteRequest, onDeleteNote)
                         }
                     }
                 }
             }
         }
 
-        // Authentic iPadOS 26 Bottom Floating Liquid Glass Search Bar + Compose Button
+        // Bottom Bar: Recently Deleted Actions OR Multi-Select Actions OR Apple Liquid Glass Search + Compose
         Row(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LiquidGlassPill(modifier = Modifier.weight(1f), cornerRadius = 24.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(8.dp))
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchChange,
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (searchQuery.isEmpty()) Text("Search ${notes.size} Notes", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            inner()
-                        }
-                    )
-                    if (searchQuery.isNotEmpty()) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
+            when {
+                isDeletedFolder -> {
+                    LiquidGlassPill(cornerRadius = 20.dp) {
+                        Text("Restore All", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onRestoreAllDeleted).padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                    LiquidGlassPill(cornerRadius = 20.dp) {
+                        Text("Delete All", fontWeight = FontWeight.SemiBold, color = Color(0xFFFF3B30), modifier = Modifier.clickable(onClick = onEmptyDeleted).padding(horizontal = 16.dp, vertical = 10.dp))
                     }
                 }
-            }
-            LiquidGlassCircleButton(onClick = onCreateNote, size = 46.dp) {
-                Icon(Icons.Filled.EditNote, contentDescription = "New Note", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                isSelectMode -> {
+                    LiquidGlassPill(cornerRadius = 20.dp) {
+                        Text("Cancel", fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onToggleSelectMode).padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                    LiquidGlassPill(cornerRadius = 20.dp) {
+                        Text("Delete (${selectedIds.size})", fontWeight = FontWeight.SemiBold, color = Color(0xFFFF3B30), modifier = Modifier.clickable(enabled = selectedIds.isNotEmpty(), onClick = onBatchDelete).padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                }
+                else -> {
+                    LiquidGlassPill(modifier = Modifier.weight(1f), cornerRadius = 24.dp) {
+                        Row(modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            BasicTextField(
+                                value = searchQuery, onValueChange = onSearchChange, singleLine = true,
+                                textStyle = TextStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    if (searchQuery.isEmpty()) Text("Search", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    inner()
+                                }
+                            )
+                            if (searchQuery.isNotEmpty()) {
+                                Icon(Icons.Filled.Close, "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    LiquidGlassCircleButton(onClick = onCreateNote, size = 46.dp) {
+                        Icon(Icons.Filled.EditNote, contentDescription = "New Note", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(23.dp))
+                    }
+                }
             }
         }
     }
@@ -439,20 +659,18 @@ private fun AppleNotesListPane(
 
 @Composable
 private fun AppleGroupedNoteSection(
-    header: String,
-    notes: List<NoteEntity>,
-    selectedNoteId: String?,
-    onOpenNote: (NoteEntity) -> Unit,
-    onPinNote: (NoteEntity) -> Unit,
-    onLockNote: (NoteEntity) -> Unit,
-    onMoveNoteRequest: (NoteEntity) -> Unit,
-    onDeleteNote: (NoteEntity) -> Unit
+    header: String, notes: List<NoteEntity>, selectedNoteId: String?, isDeletedFolder: Boolean,
+    isSelectMode: Boolean, selectedIds: Set<String>,
+    onOpenNote: (NoteEntity) -> Unit, onPinNote: (NoteEntity) -> Unit, onLockNote: (NoteEntity) -> Unit,
+    onRestoreNote: (NoteEntity) -> Unit, onMoveNoteRequest: (NoteEntity) -> Unit, onDeleteNote: (NoteEntity) -> Unit
 ) {
     Column {
-        Text(header, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
+        if (header.isNotEmpty()) {
+            Text(header, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
+        }
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             notes.forEachIndexed { index, note ->
-                AppleNoteRow(note, note.id == selectedNoteId, { onOpenNote(note) }, { onPinNote(note) }, { onLockNote(note) }, { onMoveNoteRequest(note) }, { onDeleteNote(note) })
+                AppleNoteRow(note, note.id == selectedNoteId, isDeletedFolder, isSelectMode, note.id in selectedIds, { onOpenNote(note) }, { onPinNote(note) }, { onLockNote(note) }, { onRestoreNote(note) }, { onMoveNoteRequest(note) }, { onDeleteNote(note) })
                 if (index < notes.lastIndex) HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
@@ -462,8 +680,8 @@ private fun AppleGroupedNoteSection(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppleNoteRow(
-    note: NoteEntity, isSelected: Boolean,
-    onClick: () -> Unit, onPin: () -> Unit, onLock: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit
+    note: NoteEntity, isSelected: Boolean, isDeletedFolder: Boolean, isSelectMode: Boolean, isChecked: Boolean,
+    onClick: () -> Unit, onPin: () -> Unit, onLock: () -> Unit, onRestore: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val timeText = remember(note.updatedAt) { formatAppleListTime(note.updatedAt) }
@@ -472,31 +690,47 @@ private fun AppleNoteRow(
     }
 
     Box {
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth()
-                .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-                .combinedClickable(onClick = onClick, onLongClick = { menuExpanded = true })
-                .padding(horizontal = 18.dp, vertical = 12.dp)
+                .background(if (isSelected || isChecked) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                .combinedClickable(onClick = onClick, onLongClick = { if (!isSelectMode) menuExpanded = true })
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (note.isLocked) {
-                    Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                }
-                Text(note.title.ifBlank { "New Note" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (isSelectMode) {
+                Icon(
+                    if (isChecked) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                    null, tint = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
             }
-            Spacer(Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(timeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
-                Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (note.isLocked) {
+                        Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(note.title.ifBlank { "New Note" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(timeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(8.dp))
+                    Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-            DropdownMenuItem(text = { Text(if (note.isPinned) "Unpin Note" else "Pin Note") }, leadingIcon = { Icon(Icons.Filled.PushPin, null, tint = MaterialTheme.colorScheme.primary) }, onClick = { menuExpanded = false; onPin() })
-            DropdownMenuItem(text = { Text(if (note.isLocked) "Remove Lock" else "Lock Note") }, leadingIcon = { Icon(if (note.isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock, null) }, onClick = { menuExpanded = false; onLock() })
-            DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) }, onClick = { menuExpanded = false; onMove() })
-            DropdownMenuItem(text = { Text("Delete", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF3B30)) }, onClick = { menuExpanded = false; onDelete() })
+            if (isDeletedFolder) {
+                DropdownMenuItem(text = { Text("Restore Note") }, leadingIcon = { Icon(Icons.Filled.Restore, null, tint = MaterialTheme.colorScheme.primary) }, onClick = { menuExpanded = false; onRestore() })
+                DropdownMenuItem(text = { Text("Delete Permanently", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF3B30)) }, onClick = { menuExpanded = false; onDelete() })
+            } else {
+                DropdownMenuItem(text = { Text(if (note.isPinned) "Unpin Note" else "Pin Note") }, leadingIcon = { Icon(Icons.Filled.PushPin, null, tint = MaterialTheme.colorScheme.primary) }, onClick = { menuExpanded = false; onPin() })
+                DropdownMenuItem(text = { Text(if (note.isLocked) "Remove Lock" else "Lock Note") }, leadingIcon = { Icon(if (note.isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock, null) }, onClick = { menuExpanded = false; onLock() })
+                DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) }, onClick = { menuExpanded = false; onMove() })
+                DropdownMenuItem(text = { Text("Delete", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF3B30)) }, onClick = { menuExpanded = false; onDelete() })
+            }
         }
     }
 }
@@ -504,21 +738,19 @@ private fun AppleNoteRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppleGalleryCard(
-    note: NoteEntity, onClick: () -> Unit, onPin: () -> Unit, onLock: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit
+    note: NoteEntity, isDeletedFolder: Boolean, onClick: () -> Unit, onPin: () -> Unit,
+    onLock: () -> Unit, onRestore: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val timeText = remember(note.updatedAt) { formatAppleListTime(note.updatedAt) }
     Box {
         Column(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { menuExpanded = true }), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(modifier = Modifier.fillMaxWidth().height(135.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).padding(12.dp)) {
-                if (note.isLocked) {
-                    Icon(Icons.Filled.Lock, contentDescription = "Locked", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.Center).size(32.dp))
-                } else {
-                    Column {
-                        Text(note.title.ifBlank { "New Note" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(4.dp))
-                        Text(note.content.ifBlank { "Empty note" }, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                    }
+                if (note.isLocked) Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.Center).size(32.dp))
+                else Column {
+                    Text(note.title.ifBlank { "New Note" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Text(note.content.ifBlank { "Empty note" }, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -526,10 +758,15 @@ private fun AppleGalleryCard(
             Text(timeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-            DropdownMenuItem(text = { Text(if (note.isPinned) "Unpin" else "Pin") }, onClick = { menuExpanded = false; onPin() })
-            DropdownMenuItem(text = { Text(if (note.isLocked) "Unlock" else "Lock") }, onClick = { menuExpanded = false; onLock() })
-            DropdownMenuItem(text = { Text("Move") }, onClick = { menuExpanded = false; onMove() })
-            DropdownMenuItem(text = { Text("Delete", color = Color(0xFFFF3B30)) }, onClick = { menuExpanded = false; onDelete() })
+            if (isDeletedFolder) {
+                DropdownMenuItem(text = { Text("Restore") }, onClick = { menuExpanded = false; onRestore() })
+                DropdownMenuItem(text = { Text("Delete Permanently", color = Color(0xFFFF3B30)) }, onClick = { menuExpanded = false; onDelete() })
+            } else {
+                DropdownMenuItem(text = { Text(if (note.isPinned) "Unpin" else "Pin") }, onClick = { menuExpanded = false; onPin() })
+                DropdownMenuItem(text = { Text(if (note.isLocked) "Unlock" else "Lock") }, onClick = { menuExpanded = false; onLock() })
+                DropdownMenuItem(text = { Text("Move") }, onClick = { menuExpanded = false; onMove() })
+                DropdownMenuItem(text = { Text("Delete", color = Color(0xFFFF3B30)) }, onClick = { menuExpanded = false; onDelete() })
+            }
         }
     }
 }
@@ -537,7 +774,7 @@ private fun AppleGalleryCard(
 private fun folderIconFor(name: String): ImageVector = when (name) {
     "notes" -> Icons.Filled.Description; "bolt" -> Icons.Filled.Bolt
     "school" -> Icons.Filled.School; "person" -> Icons.Filled.Person
-    else -> Icons.Filled.Folder
+    "smart" -> Icons.Filled.Settings; else -> Icons.Filled.Folder
 }
 
 private fun formatAppleListTime(timestamp: Long): String {

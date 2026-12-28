@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,7 +94,7 @@ fun PencilKitCanvas(
     var rulerVisible by remember { mutableStateOf(false) }
     var rulerAngleDeg by remember { mutableFloatStateOf(0f) }
     var rulerCenterY by remember { mutableFloatStateOf(520f) }
-    var toolbarMinimized by remember { mutableStateOf(false) }
+    var toolbarMinimized by remember { mutableStateOf(true) }
 
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -302,7 +303,7 @@ fun PencilKitCanvas(
 
         if (showToolbar) {
             Column(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp, start = 10.dp, end = 10.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp, start = 12.dp, end = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 LiquidGlassPill(cornerRadius = 30.dp) {

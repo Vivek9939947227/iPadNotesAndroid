@@ -35,6 +35,12 @@ enum class SortOrder(val label: String) {
     TITLE("Title")
 }
 
+enum class MathResultsMode(val label: String) {
+    OFF("Off"),
+    SUGGEST("Suggest"),
+    AUTO("Auto")
+}
+
 enum class AttachmentSize(val label: String, val sizeDp: Int) {
     SMALL("Small", 84),
     MEDIUM("Medium", 140),
@@ -85,11 +91,25 @@ data class TableBlock(
     val rows: List<List<String>> = listOf(listOf("", ""), listOf("", ""))
 )
 
+data class AudioRecordingItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "New Recording",
+    val filePath: String,
+    val durationSec: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "folders")
 data class FolderEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val name: String,
     val iconName: String = "folder",
+    val isSmartFolder: Boolean = false,
+    val smartTag: String = "",
+    val smartPinned: Boolean = false,
+    val smartLocked: Boolean = false,
+    val smartChecklists: Boolean = false,
+    val smartAttachments: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -114,6 +134,9 @@ data class NoteEntity(
     val attachmentsJson: String = "[]",
     val tablesJson: String = "[]",
     val attachmentSize: String = AttachmentSize.MEDIUM.name,
+    val audioJson: String = "[]",
+    val isDeleted: Boolean = false,
+    val deletedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -144,6 +167,11 @@ object NoteJson {
     fun encodeTables(tables: List<TableBlock>): String = gson.toJson(tables)
     fun decodeTables(json: String): List<TableBlock> = try {
         gson.fromJson(json, object : TypeToken<List<TableBlock>>() {}.type) ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+
+    fun encodeAudio(recordings: List<AudioRecordingItem>): String = gson.toJson(recordings)
+    fun decodeAudio(json: String): List<AudioRecordingItem> = try {
+        gson.fromJson(json, object : TypeToken<List<AudioRecordingItem>>() {}.type) ?: emptyList()
     } catch (_: Exception) { emptyList() }
 
     fun extractTags(text: String): List<String> {

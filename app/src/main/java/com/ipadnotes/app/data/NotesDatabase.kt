@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [NoteEntity::class, FolderEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class NotesDatabase : RoomDatabase() {

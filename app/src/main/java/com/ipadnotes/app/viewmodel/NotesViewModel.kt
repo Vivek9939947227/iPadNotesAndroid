@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ipadnotes.app.data.FolderEntity
+import com.ipadnotes.app.data.MathResultsMode
 import com.ipadnotes.app.data.NoteEntity
 import com.ipadnotes.app.data.NoteJson
 import com.ipadnotes.app.data.NotesDatabase
@@ -13,11 +14,33 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = NotesDatabase.getInstance(application).notesDao()
+    private val prefs = application.getSharedPreferences("ipad_notes_preferences", android.content.Context.MODE_PRIVATE)
+
+    private val _showWelcome = MutableStateFlow(!prefs.getBoolean("welcome_completed", false))
+    val showWelcome: StateFlow<Boolean> = _showWelcome.asStateFlow()
+
+    private val _sortNewestFirst = MutableStateFlow(prefs.getBoolean("sort_newest_first", true))
+    val sortNewestFirst: StateFlow<Boolean> = _sortNewestFirst.asStateFlow()
+
+    private val _groupByDate = MutableStateFlow(prefs.getBoolean("group_by_date", true))
+    val groupByDate: StateFlow<Boolean> = _groupByDate.asStateFlow()
+
+    private val _recentNoteIds = MutableStateFlow(prefs.getString("recent_note_ids", "")?.split(',')
+        ?.filter { it.isNotBlank() } ?: emptyList())
+    val recentNoteIds: StateFlow<List<String>> = _recentNoteIds.asStateFlow()
+
+    private val _mathMode = MutableStateFlow(
+        runCatching {
+            MathResultsMode.valueOf(prefs.getString("math_mode", MathResultsMode.SUGGEST.name)!!)
+        }.getOrDefault(MathResultsMode.SUGGEST)
+    )
+    val mathMode: StateFlow<MathResultsMode> = _mathMode.asStateFlow()
 
     private val _selectedFolderId = MutableStateFlow("all")
     val selectedFolderId: StateFlow<String> = _selectedFolderId.asStateFlow()
@@ -40,6 +63,14 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     val allNotes: StateFlow<List<NoteEntity>> = dao.getAllNotes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val activeNotes: StateFlow<List<NoteEntity>> = allNotes
+        .map { notes -> notes.filterNot { it.isDeleted } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val deletedNotes: StateFlow<List<NoteEntity>> = allNotes
+        .map { notes -> notes.filter { it.isDeleted } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val allTags: StateFlow<List<String>> = allNotes
         .combine(_selectedFolderId) { notes, _ ->
             notes.flatMap { NoteJson.extractTags("${it.title} ${it.content}") }.distinct().sorted()
@@ -48,25 +79,38 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     val visibleNotes: StateFlow<List<NoteEntity>> = combine(
         allNotes,
+        folders,
         selectedFolderId,
         searchQuery,
-        selectedTag,
-        sortOrder
-    ) { notes, folderId, query, tag, sort ->
+        selectedTag
+    ) { notes, folderList, folderId, query, tag ->
         val filtered = notes.filter { note ->
-            val matchesFolder = folderId == "all" || note.folderId == folderId
+            val inDeletedFolder = folderId == "deleted" && note.isDeleted
+            val inActiveFolder = !note.isDeleted && when (folderId) {
+                "all" -> true
+                "deleted" -> false
+                else -> {
+                    val folder = folderList.firstOrNull { it.id == folderId }
+                    if (folder?.isSmartFolder == true) matchesSmartFolder(note, folder)
+                    else note.folderId == folderId
+                }
+            }
             val q = query.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 note.title.lowercase().contains(q) ||
                 (!note.isLocked && note.content.lowercase().contains(q))
             val matchesTag = tag == null || NoteJson.extractTags("${note.title} ${note.content}").contains(tag)
-            matchesFolder && matchesQuery && matchesTag
+            (inDeletedFolder || inActiveFolder) && matchesQuery && matchesTag
         }
-        when (sort) {
+        filtered
+    }.combine(combine(sortOrder, sortNewestFirst) { sort, newest -> sort to newest }) { filtered, sortPreferences ->
+        val (sort, newestFirst) = sortPreferences
+        val sorted = when (sort) {
             SortOrder.DATE_EDITED -> filtered.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.updatedAt })
             SortOrder.DATE_CREATED -> filtered.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.createdAt })
             SortOrder.TITLE -> filtered.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenBy { it.title.lowercase() })
         }
+        if (newestFirst) sorted else sorted.reversed()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeNote: StateFlow<NoteEntity?> = combine(allNotes, selectedNoteId) { notes, id ->
@@ -111,6 +155,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openNote(noteId: String?) {
         _selectedNoteId.value = noteId
+        if (noteId != null) {
+            val updated = listOf(noteId) + _recentNoteIds.value.filterNot { it == noteId }
+            _recentNoteIds.value = updated.take(20)
+            prefs.edit().putString("recent_note_ids", _recentNoteIds.value.joinToString(",")).apply()
+        }
     }
 
     fun createNewNote() {
@@ -153,5 +202,103 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch { dao.insertFolder(FolderEntity(name = clean)) }
+    }
+
+    fun dismissWelcome() {
+        _showWelcome.value = false
+        prefs.edit().putBoolean("welcome_completed", true).apply()
+    }
+
+    fun setGroupByDate(enabled: Boolean) {
+        _groupByDate.value = enabled
+        prefs.edit().putBoolean("group_by_date", enabled).apply()
+    }
+
+    fun setSortNewestFirst(enabled: Boolean) {
+        _sortNewestFirst.value = enabled
+        prefs.edit().putBoolean("sort_newest_first", enabled).apply()
+    }
+
+    fun setMathMode(mode: MathResultsMode) {
+        _mathMode.value = mode
+        prefs.edit().putString("math_mode", mode.name).apply()
+    }
+
+    fun createSmartFolder(
+        name: String,
+        tag: String,
+        pinned: Boolean,
+        locked: Boolean,
+        checklists: Boolean,
+        attachments: Boolean
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            dao.insertFolder(
+                FolderEntity(
+                    name = cleanName,
+                    iconName = "smart",
+                    isSmartFolder = true,
+                    smartTag = tag.trim().removePrefix("#"),
+                    smartPinned = pinned,
+                    smartLocked = locked,
+                    smartChecklists = checklists,
+                    smartAttachments = attachments
+                )
+            )
+        }
+    }
+
+    fun matchesSmartFolder(note: NoteEntity, folder: FolderEntity): Boolean {
+        if (!folder.isSmartFolder) return false
+        val tags = NoteJson.extractTags("${note.title} ${note.content}")
+        if (folder.smartTag.isNotBlank() && !tags.contains("#${folder.smartTag.lowercase()}")) return false
+        if (folder.smartPinned && !note.isPinned) return false
+        if (folder.smartLocked && !note.isLocked) return false
+        if (folder.smartChecklists && NoteJson.decodeChecklist(note.checklistJson).isEmpty()) return false
+        if (folder.smartAttachments &&
+            NoteJson.decodeStrings(note.attachmentsJson).isEmpty() &&
+            NoteJson.decodeAudio(note.audioJson).isEmpty()
+        ) return false
+        return true
+    }
+
+    fun softDeleteNote(note: NoteEntity) {
+        viewModelScope.launch {
+            dao.upsertNote(note.copy(isDeleted = true, deletedAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis()))
+            if (_selectedNoteId.value == note.id) _selectedNoteId.value = null
+        }
+    }
+
+    fun restoreNote(note: NoteEntity) {
+        viewModelScope.launch {
+            dao.upsertNote(note.copy(isDeleted = false, deletedAt = null, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    fun batchDeleteNotes(notes: List<NoteEntity>) {
+        viewModelScope.launch {
+            val timestamp = System.currentTimeMillis()
+            notes.forEach { note ->
+                dao.upsertNote(note.copy(isDeleted = true, deletedAt = timestamp, updatedAt = timestamp))
+            }
+            if (_selectedNoteId.value in notes.map { it.id }) _selectedNoteId.value = null
+        }
+    }
+
+    fun emptyRecentlyDeleted() {
+        viewModelScope.launch {
+            deletedNotes.value.forEach { dao.deleteNote(it) }
+        }
+    }
+
+    fun restoreAllDeleted() {
+        viewModelScope.launch {
+            val timestamp = System.currentTimeMillis()
+            deletedNotes.value.forEach { note ->
+                dao.upsertNote(note.copy(isDeleted = false, deletedAt = null, updatedAt = timestamp))
+            }
+        }
     }
 }
